@@ -1,0 +1,150 @@
+---
+title: "project_1_compelete"
+output: html_document
+date: "2026-10-11"
+---
+
+
+
+```{r}
+#数据集基于网页https://trace.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE302028
+
+files <- list.files(pattern = "\\.txt.gz$")
+files
+
+first_file <- files[1]
+  
+readLines(first_file,n = 5)
+
+lines <- readLines(first_file)
+head(lines,50)
+
+sample_title_lines <- grep("^!Sample_title",lines,value = TRUE)
+sample_title_lines
+
+sample_char_lines <- grep("^!Sample_characteristics",lines,value = TRUE)
+sample_char_lines
+
+table_start <- grep("ID_REF",lines)
+table_start
+
+header_line <- lines[table_start]
+header_parts <- strsplit(header_line,"\t")#使用制表符作为分割的信号
+head(header_parts)
+
+expr_data <- read.table(first_file,header = T,sep = "\t",
+                        row.names = 1,skip = table_start - 1,
+                        comment.char = "!",quote = "\"",
+                        check.names = F)
+
+dim(expr_data)
+
+head(expr_data[,1:5])
+
+class(expr_data[,1])
+
+gsm_ids <- colnames(expr_data)
+
+title_parts <- strsplit(sample_title_lines,"\t")[[1]]
+titles <- title_parts[-1]
+
+titles <- gsub("",'',titles)
+
+sample_info <- data.frame(GSM = gsm_ids,title = titles,stringsAsFactors = F)
+sample_info
+
+selected_cols <- c(1,2,3,7,8,9)
+expr_sub <- expr_data[,selected_cols]
+
+group <- factor(c("Primary","Primary","Primary","BrainMet","BrainMet","BrainMet"),
+                levels = c("Primary","BrainMet"))
+
+#t检验
+p_values <- apply(expr_sub,1,function(x){
+  t.test(x[group == "Primary"],x[group == "BrainMet"])$p.value
+  })
+
+logFC <- rowMeans(expr_sub[,group == "BrainMet"]) - rowMeans(expr_sub[,group == "Primary"])
+
+adj_p <- p.adjust(p_values,method = "BH")
+
+results_t <- data.frame(
+  logFC = logFC,
+  p.value = p_values,
+  adj.P.Val = adj_p
+)
+
+results_t_sorted <- results_t[order(results_t$p.value),]
+head(results_t_sorted,20)
+
+write.csv(results_t_sorted,file = "Primary_vs_BrainMet_t_test_results.csv")
+
+
+# 生成火山图并保存为 PNG
+png("volcano_plot.png", width = 800, height = 600)
+with(results_t, plot(logFC, -log10(p.value), 
+                     pch = 20, col = "grey",
+                     xlab = "log2 Fold Change (BrainMet - Primary)",
+                     ylab = "-log10(p-value)",
+                     main = "Primary vs BrainMet (t-test)"))
+
+sig <- results_t$adj.P.Val < 0.05
+points(results_t$logFC[sig], -log10(results_t$p.value)[sig], 
+       col = "red", pch = 20)
+
+abline(h = -log10(0.05), col = "blue", lty = 2)
+
+top2 <- rownames(results_t_sorted)[1:2]
+text(results_t[top2, "logFC"], -log10(results_t[top2, "p.value"]), 
+     labels = top2, pos = 3, cex = 0.7)
+dev.off()
+
+
+#乳腺癌聚类热图
+
+#下载热图包
+#BiocManager::install("heatmaps")
+#install.packages("pheatmap")
+
+library(pheatmap)
+
+sorted_name <- row.names(results_t_sorted)
+row_name <- head(sorted_name,n = 100)
+
+heat_data <- data.frame()
+for (i in row_name) {
+  heat_data <- rbind(heat_data,expr_sub[i,])
+} 
+
+col_labels <- c("Primary_1","Primary_2","Primary_3","BrainMet_1","BrainMet_2","BrainMet_3")
+
+png("heatmap.png", width = 800, height = 600)
+
+pheatmap(heat_data,
+         cluster_rows = T,#对行做层次聚类，把所有基因中表达模式最相似的聚在一起
+         cluster_cols = T,#对列做层次聚类，计算每个样本之间的表达相似度，将最相似的样本聚在一起
+         show_rownames = F,
+         show_colnames = T,
+         labels_col = col_labels,#将GSM编号换成 组名+编号
+         color = colorRampPalette(c("blue","white","red"))(100),
+         scale = "row",#对每个基因单独标准化，均值为0，标准差为1
+         main = "Top 100 differentially expressed genes\nPrimary vs BrainMet" #加标题
+)
+
+dev.off()
+
+
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
