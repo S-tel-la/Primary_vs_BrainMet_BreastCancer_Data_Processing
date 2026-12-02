@@ -10,74 +10,73 @@ date: "2026-10-11"
 #数据集基于网页https://trace.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE302028
 
 files <- list.files(pattern = "\\.txt.gz$")
-files
+files#查看所需文件编号
 
 first_file <- files[1]
   
-readLines(first_file,n = 5)
+readLines(first_file,n = 5)#查看文件基本信息
 
 lines <- readLines(first_file)
-head(lines,50)
+head(lines,50)#查看数据格式，便于后续操作
 
-sample_title_lines <- grep("^!Sample_title",lines,value = TRUE)
+sample_title_lines <- grep("^!Sample_title",lines,value = TRUE)#样品名称
+#也可使用"^!Sample_geo_accession"获取GSM编码，但不推荐。因为后续制表将提取GSM编码，且部分文件的样本名称包含分组信息
 sample_title_lines
 
-sample_char_lines <- grep("^!Sample_characteristics",lines,value = TRUE)
+sample_char_lines <- grep("^!Sample_characteristics",lines,value = TRUE)#样品属性
 sample_char_lines
 
-table_start <- grep("ID_REF",lines)
-table_start
+table_start <- grep("ID_REF",lines)#寻找文件表头，可打开压缩文件寻找
+table_start#将返回编号
 
-header_line <- lines[table_start]
+header_line <- lines[table_start]#可查看是否为基因的GSM编号，若不是，请更换29中的查询信息
 header_parts <- strsplit(header_line,"\t")#使用制表符作为分割的信号
 head(header_parts)
 
 expr_data <- read.table(first_file,header = T,sep = "\t",
                         row.names = 1,skip = table_start - 1,
                         comment.char = "!",quote = "\"",
-                        check.names = F)
+                        check.names = F)#表达矩阵
 
-dim(expr_data)
+dim(expr_data)#查看基因与样本数量
+head(expr_data[,1:5])#预览
 
-head(expr_data[,1:5])
+class(expr_data[,1])#查看数据类型，numeric是芯片数据，integer是原始数据
+#本实验为numeric
 
-class(expr_data[,1])
+gsm_ids <- colnames(expr_data)#提取GSM编码
 
-gsm_ids <- colnames(expr_data)
+title_parts <- strsplit(sample_title_lines,"\t")[[1]]#提取样本名称
+titles <- title_parts[-1]#去除非必要信息
+titles <- gsub("",'',titles)#去除单双引号
 
-title_parts <- strsplit(sample_title_lines,"\t")[[1]]
-titles <- title_parts[-1]
-
-titles <- gsub("",'',titles)
-
-sample_info <- data.frame(GSM = gsm_ids,title = titles,stringsAsFactors = F)
+sample_info <- data.frame(GSM = gsm_ids,title = titles,stringsAsFactors = F)#将GSM编号与样品名称（名称含分组信息）一一对应
 sample_info
 
-selected_cols <- c(1,2,3,7,8,9)
-expr_sub <- expr_data[,selected_cols]
+selected_cols <- c(1,2,3,7,8,9)#选择需要进行差异分析的样本
+expr_sub <- expr_data[,selected_cols]#新建表，保留原表以防万一
 
 group <- factor(c("Primary","Primary","Primary","BrainMet","BrainMet","BrainMet"),
-                levels = c("Primary","BrainMet"))
+                levels = c("Primary","BrainMet"))#创建分组标签
 
-#t检验
+#无limma包可手动使用t检验
 p_values <- apply(expr_sub,1,function(x){
   t.test(x[group == "Primary"],x[group == "BrainMet"])$p.value
-  })
-
+  })#算p值
+#本数据为芯片数据（log2 数据），可直接相减。若为原始数据，应相除后开方（开方再减很明显是件麻烦事）
 logFC <- rowMeans(expr_sub[,group == "BrainMet"]) - rowMeans(expr_sub[,group == "Primary"])
-
-adj_p <- p.adjust(p_values,method = "BH")
+adj_p <- p.adjust(p_values,method = "BH")#校正p值
 
 results_t <- data.frame(
   logFC = logFC,
   p.value = p_values,
   adj.P.Val = adj_p
-)
+)#汇总
 
-results_t_sorted <- results_t[order(results_t$p.value),]
+results_t_sorted <- results_t[order(results_t$p.value),]#美化，按p值排序，表达差异越显著的基因越靠前
 head(results_t_sorted,20)
 
-write.csv(results_t_sorted,file = "Primary_vs_BrainMet_t_test_results.csv")
+write.csv(results_t_sorted,file = "Primary_vs_BrainMet_t_test_results.csv")#保存结果
 
 
 # 生成火山图并保存为 PNG
@@ -90,26 +89,25 @@ with(results_t, plot(logFC, -log10(p.value),
 
 sig <- results_t$adj.P.Val < 0.05
 points(results_t$logFC[sig], -log10(results_t$p.value)[sig], 
-       col = "red", pch = 20)
+       col = "red", pch = 20)#标注差异显著基因，选用拒绝原假设的经典p值0.05
 
-abline(h = -log10(0.05), col = "blue", lty = 2)
+abline(h = -log10(0.05), col = "blue", lty = 2)#加p值为0.05的参考线
 
 top2 <- rownames(results_t_sorted)[1:2]
 text(results_t[top2, "logFC"], -log10(results_t[top2, "p.value"]), 
-     labels = top2, pos = 3, cex = 0.7)
+     labels = top2, pos = 3, cex = 0.7)#标注表达具有统计学差异的基因，本实验只有两个
+
 dev.off()
 
 
 #乳腺癌聚类热图
-
-#下载热图包
+library(pheatmap)
+#若显示无'pheatmap'，可用以下代码下载热图包
 #BiocManager::install("heatmaps")
 #install.packages("pheatmap")
 
-library(pheatmap)
-
 sorted_name <- row.names(results_t_sorted)
-row_name <- head(sorted_name,n = 100)
+row_name <- head(sorted_name,n = 100)#本实验仅选取前100个差异最显著的基因用于聚类
 
 heat_data <- data.frame()
 for (i in row_name) {
